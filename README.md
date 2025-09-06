@@ -1,50 +1,99 @@
 # Albuminator
 
-A robust command-line application in Go to manage albums in the Immich photo management system. The application automatically identifies and merges albums that are part of a series (e.g., "Vacation 1" and "Vacation") by moving all assets from the numbered album into the base album and then deleting the numbered album.
+A robust command-line application in Go that automates adding photos and videos to Immich albums using the Immich API. The application organizes local files into Immich albums based on their directory structure.
 
 ## Features
 
-- 🔍 **Smart Detection**: Automatically identifies album pairs using triple pattern matching (space-based + digit extension + no-space numbers)
-- 📦 **Asset Migration**: Safely moves all assets from numbered albums to their base albums
-- 🗑️ **Cleanup**: Deletes empty numbered albums after successful merge
+- 🗂️ **Directory-Based Organization**: Automatically creates albums from directory structures
+- 🔍 **Smart Asset Discovery**: Finds assets in Immich using file paths
+- 📦 **Batch Processing**: Efficiently processes multiple files and albums
+- 🎯 **Selective Processing**: Only processes supported image and video formats
 - 📊 **Progress Tracking**: Provides detailed real-time progress output
 - ⚡ **Error Handling**: Robust error handling with descriptive messages
-- 🧪 **Well Tested**: Comprehensive test suite with edge case coverage
+- 🧪 **Well Tested**: Comprehensive test suite with full coverage
 - 🛠️ **Development Tools**: Includes Makefile, shell scripts, and development utilities
 
 ## Quick Start
 
-### Method 1: Direct Execution
+### Prerequisites
+- Go 1.21 or later
+- Access to an Immich instance with uploaded photos/videos
+- Valid API key with album management permissions
+- Local directory structure matching your Immich asset paths
+
+### Basic Usage
 ```bash
 go build -o albuminator
-./albuminator --api-url="https://immich.example.com/api" --api-key="YOUR_API_KEY"
+./albuminator \
+  --dir="/path/to/local/photos" \
+  --root="/upload" \
+  --api-url="https://immich.example.com/api" \
+  --api-key="YOUR_API_KEY"
 ```
 
-### Method 2: Using Environment Variables
+### Using Environment Variables
 ```bash
 export API_URL="https://immich.example.com/api"
 export API_KEY="YOUR_API_KEY"
+export DIR_PATH="/path/to/local/photos"
+export ROOT_PATH="/upload"
 ./run.sh
 ```
 
-### Method 3: Using .env File
+### Using Make
 ```bash
-cp .env.example .env
-# Edit .env with your API details
-./run.sh
+make run \
+  DIR_PATH="/path/to/local/photos" \
+  ROOT_PATH="/upload" \
+  API_URL="https://immich.example.com/api" \
+  API_KEY="YOUR_API_KEY"
 ```
 
-### Method 4: Using Make
-```bash
-make run API_URL="https://immich.example.com/api" API_KEY="YOUR_API_KEY"
+## How It Works
+
+The application follows a systematic process to organize your photos into albums:
+
+1. **Authentication**: Validates API credentials and retrieves user information via `/users/me`
+2. **Directory Traversal**: Recursively scans the provided directory structure
+3. **Album Mapping**: Maps each top-level subdirectory to an album name
+4. **Asset Discovery**: For each photo/video file:
+   - Constructs the Immich original path using the root path
+   - Searches for the asset using `/search/metadata` API endpoint
+   - Collects asset IDs by album
+5. **Album Management**: For each album:
+   - Checks if album exists via `/albums` endpoint
+   - If exists: Adds assets using `/albums/{id}/assets` (PUT)
+   - If not: Creates new album using `/albums` (POST) with assets
+
+### Directory Structure Example
+
+Given this local structure:
 ```
+/home/user/photos/
+├── Vacation 2023/
+│   ├── beach.jpg
+│   ├── sunset.mp4
+│   └── subfolder/
+│       └── group.png
+├── Family Events/
+│   ├── birthday.jpg
+│   └── wedding.mov
+└── root_photo.jpg (skipped)
+```
+
+The application creates:
+- **Album "Vacation 2023"** with 3 assets (beach.jpg, sunset.mp4, group.png)
+- **Album "Family Events"** with 2 assets (birthday.jpg, wedding.mov)
+- **root_photo.jpg is skipped** (not in a subdirectory)
+
+### Path Construction
+
+For a file at `/home/user/photos/Vacation 2023/beach.jpg`:
+- Local path: `/home/user/photos/Vacation 2023/beach.jpg`
+- Root path: `/upload` (provided via --root flag)
+- Immich search path: `/upload/Vacation 2023/beach.jpg`
 
 ## Installation
-
-### Prerequisites
-- Go 1.21 or later
-- Access to an Immich instance
-- Valid API key with album management permissions
 
 ### Building from Source
 ```bash
@@ -64,118 +113,125 @@ make test
 make install
 ```
 
-## API Key Setup
-
-1. Log into your Immich web interface
-2. Go to Account Settings (user icon in top right)
-3. Navigate to the "API Keys" section
-4. Click "New API Key"
-5. Give it a name (e.g., "Albuminator") and set appropriate permissions
-6. Copy the generated key (you won't be able to see it again)
-
-## How It Works
-
-The application follows a safe, step-by-step process:
-
-1. **Authentication**: Validates API credentials and connection
-2. **Album Discovery**: Retrieves all albums using `/albums` endpoint
-3. **Pattern Matching**: Identifies album pairs using three patterns:
-   - **Primary**: Space + number pattern `^(.+)\s+(\d+)$` (e.g., "Vacation 1")
-   - **Secondary**: Digit extension pattern `^(.+)(\d)$` (e.g., "Beach 20211")
-   - **Tertiary**: No-space numbers pattern `^(.{3,}[^\d\s])(\d+)$` (e.g., "Best Friends3")
-4. **Asset Enumeration**: Gets all assets from numbered albums via `/albums/:id`
-5. **Asset Migration**: Moves assets to base albums using `/albums/:id/assets`
-6. **Cleanup**: Deletes empty numbered albums using `/albums/:id`
-
-### Album Matching Examples
-
-**Space-Based Pattern (Primary):**
-- ✅ "Vacation 1" → "Vacation"
-- ✅ "Summer Trip 2023 2" → "Summer Trip 2023"
-- ✅ "Wedding Photos 5" → "Wedding Photos"
-
-**Digit Extension Pattern (Secondary):**
-- ✅ "At the Beach 20211" → "At the Beach 2021"
-- ✅ "Trip 20231" → "Trip 2023"
-- ✅ "Vacation 202212" → "Vacation 20221"
-
-**No-Space Numbers Pattern (Tertiary):**
-- ✅ "Best Friends Over the Years3" → "Best Friends Over the Years"
-- ✅ "Vacation2" → "Vacation"
-- ✅ "Family Photos123" → "Family Photos"
-
-**Non-Matching Cases:**
-- ❌ "2023 Vacation" (number at start)
-- ❌ "Trip 1 Extra" (number not at end)
-- ❌ "Photos123" (no space before number)
-- ❌ "Album A1" → "Album A" (base doesn't end with digit)
-
-## Example Output
-
-```
-Retrieving albums from Immich...
-Found 25 albums
-Found 3 album pair(s) to merge:
-  - 'Vacation 1' -> 'Vacation'
-  - 'Trip 2' -> 'Trip'  
-  - 'Wedding Photos 1' -> 'Wedding Photos'
-
-[1/3] Processing pair: 'Vacation 1' -> 'Vacation'
-Retrieving assets from 'Vacation 1'...
-Moving 45 asset(s) from 'Vacation 1' to 'Vacation'...
-Successfully moved 45 asset(s)
-Deleting album 'Vacation 1'...
-Successfully deleted album 'Vacation 1'
-
-[2/3] Processing pair: 'Trip 2' -> 'Trip'
-Retrieving assets from 'Trip 2'...
-No assets found in 'Trip 2', skipping merge but will still delete the album
-Deleting album 'Trip 2'...
-Successfully deleted album 'Trip 2'
-
-[3/3] Processing pair: 'Wedding Photos 1' -> 'Wedding Photos'
-Retrieving assets from 'Wedding Photos 1'...
-Moving 12 asset(s) from 'Wedding Photos 1' to 'Wedding Photos'...
-Successfully moved 12 asset(s)
-Deleting album 'Wedding Photos 1'...
-Successfully deleted album 'Wedding Photos 1'
-
-=== Summary ===
-Successfully processed 5 out of 5 album pair(s)
-All album pairs were successfully merged and deleted!
-```
-
 ## Command Line Options
 
 ```
 Usage: ./albuminator [OPTIONS]
 
 Required Options:
+  --dir string        Local directory path to process
+  --root string       Root path to prepend for Immich API searches
   --api-url string    Immich API URL (e.g., https://immich.example.com/api)
   --api-key string    Immich API key for authentication
 
 Examples:
-  ./albuminator --api-url="https://immich.example.com/api" --api-key="abc123"
+  # Basic usage
+  ./albuminator \
+    --dir="/home/user/photos" \
+    --root="/upload" \
+    --api-url="https://immich.example.com/api" \
+    --api-key="your-key-here"
   
+  # With Docker volume mapping
+  ./albuminator \
+    --dir="/mnt/photos" \
+    --root="/usr/src/app/upload" \
+    --api-url="https://immich.example.com/api" \
+    --api-key="your-key-here"
+
 Environment Variables:
+  DIR_PATH            Alternative to --dir
+  ROOT_PATH           Alternative to --root  
   API_URL             Alternative to --api-url
   API_KEY             Alternative to --api-key
 ```
 
+## API Key Setup
+
+1. Log into your Immich web interface
+2. Go to Account Settings (user icon in top right)
+3. Navigate to the "API Keys" section
+4. Click "New API Key"
+5. Give it a name (e.g., "Albuminator") and set permissions for:
+   - Album management (create, update)
+   - Asset search and access
+6. Copy the generated key (you won't be able to see it again)
+
+## Supported File Formats
+
+### Images
+- **JPEG**: .jpg, .jpeg
+- **PNG**: .png
+- **GIF**: .gif
+- **BMP**: .bmp
+- **TIFF**: .tiff, .tif
+- **WebP**: .webp
+- **HEIC/HEIF**: .heic, .heif
+- **RAW formats**: .raw, .cr2, .nef, .arw, .dng, .orf
+
+### Videos
+- **MP4**: .mp4
+- **AVI**: .avi
+- **MOV**: .mov
+- **MKV**: .mkv
+- **WebM**: .webm
+- **M4V**: .m4v
+- **3GP**: .3gp
+- **FLV**: .flv
+- **WMV**: .wmv
+- **MPEG**: .mpg, .mpeg, .m2v
+- **M4A**: .m4a
+
+## Example Output
+
+```
+Getting user information...
+Authenticated as: John Doe (john@example.com)
+Retrieving existing albums...
+Found 15 existing albums
+Processing directory: /home/user/photos
+
+Processing file: Vacation 2023/beach.jpg (Album: Vacation 2023)
+  Found asset ID: asset-abc123
+Processing file: Vacation 2023/sunset.mp4 (Album: Vacation 2023)
+  Found asset ID: asset-def456
+Processing file: Family Events/birthday.jpg (Album: Family Events)
+  Found asset ID: asset-ghi789
+
+Found 2 album(s) to process:
+  - Vacation 2023: 2 assets
+  - Family Events: 1 assets
+
+Processing album: Vacation 2023 (2 assets)
+  Creating new album with 2 assets...
+  Successfully created new album with 2 assets
+
+Processing album: Family Events (1 assets)
+  Adding 1 assets to existing album...
+  Successfully added 1 assets to existing album
+
+=== Summary ===
+Albums created: 1
+Albums updated: 1
+Total assets processed: 3
+Album organization completed successfully!
+```
+
 ## Error Handling & Safety
 
-- 🛡️ **Fail-Safe Operation**: Failures with one album pair don't affect others
-- 🔒 **Transaction Safety**: Each album pair is processed independently
+- 🛡️ **Fail-Safe Operation**: Failures with individual files don't stop processing
+- 🔒 **Non-Destructive**: Only creates/updates albums, never modifies or deletes assets
 - ⏱️ **Timeout Protection**: 30-second timeout per API request
-- 📝 **Detailed Logging**: Comprehensive error messages with context
+- 📝 **Detailed Logging**: Comprehensive error messages with file paths
 - 🔄 **Partial Recovery**: Continues processing after individual failures
-- 🚫 **Validation**: Validates API responses and handles edge cases
+- 🚫 **Validation**: Validates directory existence and API connectivity
 
 ### Common Error Scenarios
 - Invalid API key or URL
-- Network connectivity issues  
+- Network connectivity issues
+- Asset not found in Immich (file not uploaded yet)
 - Insufficient permissions
-- Album not found or inaccessible
+- Directory access issues
 - API rate limiting
 
 ## Development
@@ -188,8 +244,7 @@ albuminator/
 ├── go.mod           # Go module definition
 ├── Makefile         # Build and development tasks
 ├── run.sh           # Shell script for easy execution
-├── README.md        # This file
-├── IMMICH_API.md    # Detailed API documentation
+├── README.md        # This documentation
 ├── .env.example     # Environment variable template
 └── .gitignore       # Git ignore rules
 ```
@@ -215,52 +270,93 @@ make test
 go test -v -cover ./...
 
 # Run specific test
-go test -v -run TestFindAlbumPairs
+go test -v -run TestProcessDirectory
 ```
 
-## API Documentation
+## API Endpoints Used
 
-For detailed information about the Immich API endpoints used by this application, see [IMMICH_API.md](IMMICH_API.md).
+The application interacts with the following Immich API endpoints:
 
-### API Endpoints Used
+### Authentication
+- `GET /users/me` - Get current user information
+
+### Asset Management  
+- `POST /search/metadata` - Search for assets by original path
+  ```json
+  {"originalPath": "/upload/album/photo.jpg"}
+  ```
+
+### Album Management
 - `GET /albums` - List all albums
-- `GET /albums/:id` - Get album details with assets  
-- `PUT /albums/:id/assets` - Add assets to an album
-- `DELETE /albums/:id` - Delete an album
+- `POST /albums` - Create new album with assets
+  ```json
+  {"albumName": "Album Name", "assetIds": ["id1", "id2"]}
+  ```
+- `PUT /albums/{id}/assets` - Add assets to existing album
+  ```json
+  {"ids": ["id1", "id2", "id3"]}
+  ```
+
+## Troubleshooting
+
+### Common Issues
+
+**Assets Not Found**
+```bash
+# Verify assets exist in Immich
+curl -H "x-api-key: YOUR_KEY" \
+     -H "Content-Type: application/json" \
+     -d '{"originalPath": "/upload/album/photo.jpg"}' \
+     https://immich.example.com/api/search/metadata
+```
+
+**Path Mismatch**
+- Ensure your `--root` path matches how assets were uploaded to Immich
+- Check that local directory structure mirrors Immich asset paths
+- Use forward slashes in paths, even on Windows
+
+**Permission Errors**
+- Verify API key has album creation/update permissions
+- Check that the API key hasn't expired
+- Ensure network connectivity to Immich instance
+
+### Debugging Tips
+
+1. **Start Small**: Test with a single album/directory first
+2. **Check Paths**: Verify the constructed Immich paths are correct
+3. **API Testing**: Use curl to test API endpoints manually
+4. **Logs**: Enable verbose logging to see detailed processing information
+
+### Connection Test
+```bash
+# Test API connectivity
+curl -H "x-api-key: YOUR_KEY" https://immich.example.com/api/users/me
+
+# Test album listing
+curl -H "x-api-key: YOUR_KEY" https://immich.example.com/api/albums
+```
+
+## Use Cases
+
+### Organizing Existing Photos
+Perfect for organizing photos that have already been uploaded to Immich but need to be grouped into albums based on their folder structure.
+
+### Batch Album Creation
+Ideal for users with large photo collections organized in folders who want to replicate that structure in Immich albums.
+
+### Migration Scenarios
+Useful when migrating from other photo management systems that organize photos by folders.
+
+### Automated Workflows
+Can be integrated into scripts that automatically organize photos after upload to Immich.
 
 ## Security Best Practices
 
 - 🔐 **No Hardcoded Secrets**: API keys via environment variables or command line only
-- 🔒 **HTTPS Only**: All API communication over encrypted connections
+- 🔒 **HTTPS Only**: All API communication over encrypted connections  
 - 🎯 **Minimal Permissions**: Use API keys with only required permissions
-- 📊 **Secure Logging**: API keys are truncated in log output
+- 📊 **Secure Logging**: API keys are never logged
 - 🔄 **Key Rotation**: Support for easy API key updates
-
-## Troubleshooting
-
-### Connection Issues
-```bash
-# Test API connectivity
-curl -H "x-api-key: YOUR_KEY" https://immich.example.com/api/albums
-
-# Test adding assets to an album (replace with real IDs)
-curl -X PUT \
-     -H "x-api-key: YOUR_KEY" \
-     -H "Content-Type: application/json" \
-     -d '{"ids":["asset-id-1","asset-id-2"]}' \
-     https://immich.example.com/api/albums/album-id/assets
-
-# Verify API key permissions
-./albuminator --api-url="https://immich.example.com/api" --api-key="YOUR_KEY"
-```
-
-### Common Solutions
-- Ensure API URL doesn't have trailing slash  
-- Verify API key has album management permissions
-- Check network connectivity and firewall settings
-- Confirm Immich version compatibility
-- **API Format Error**: If you see errors about `albumIds` or `assetIds`, ensure you're using the latest version of Albuminator (fixed in v1.1+)
-- **Missing Matches**: If albums like "Album3" aren't matching "Album", ensure the base name has at least 3 characters and doesn't end with single letters
 
 ## Contributing
 

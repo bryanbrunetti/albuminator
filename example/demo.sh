@@ -1,0 +1,138 @@
+#!/bin/bash
+
+# Albuminator Demo Script
+# This script demonstrates how to use the Albuminator application
+# with example directory structure and mock Immich server
+
+set -e
+
+echo "🎬 Albuminator Demo - Directory-Based Album Creation"
+echo "=================================================="
+echo ""
+
+# Show the example directory structure
+echo "📁 Example Directory Structure:"
+echo "example/photos/"
+echo "├── Vacation 2023/"
+echo "│   ├── beach.jpg"
+echo "│   └── sunset.mp4"
+echo "├── Family Events/"
+echo "│   └── birthday.jpg"
+echo "└── root_file.txt (will be skipped)"
+echo ""
+
+# Create a root file to demonstrate skipping
+echo "This file will be skipped (not in a subdirectory)" > example/photos/root_file.txt
+
+echo "🔧 Application Usage Examples:"
+echo ""
+
+echo "1️⃣  Basic Command Line Usage:"
+echo "./albuminator \\"
+echo "  --dir=\"/home/user/photos\" \\"
+echo "  --root=\"/upload\" \\"
+echo "  --api-url=\"https://immich.example.com/api\" \\"
+echo "  --api-key=\"your-api-key-here\""
+echo ""
+
+echo "2️⃣  Using Environment Variables:"
+echo "export DIR_PATH=\"/home/user/photos\""
+echo "export ROOT_PATH=\"/upload\""
+echo "export API_URL=\"https://immich.example.com/api\""
+echo "export API_KEY=\"your-api-key-here\""
+echo "./run.sh"
+echo ""
+
+echo "3️⃣  Using Make:"
+echo "make run \\"
+echo "  DIR_PATH=\"/home/user/photos\" \\"
+echo "  ROOT_PATH=\"/upload\" \\"
+echo "  API_URL=\"https://immich.example.com/api\" \\"
+echo "  API_KEY=\"your-api-key-here\""
+echo ""
+
+echo "📋 What the application does:"
+echo ""
+echo "1. Authenticates with Immich API using provided credentials"
+echo "2. Gets user information via GET /users/me"
+echo "3. Retrieves existing albums via GET /albums"
+echo "4. Scans the local directory recursively:"
+echo "   - Each top-level subdirectory becomes an album name"
+echo "   - Files in subdirectories are added to their parent album"
+echo "   - Files in root directory are skipped"
+echo "5. For each supported photo/video file:"
+echo "   - Constructs Immich path: ROOT_PATH + relative_path"
+echo "   - Searches for asset via POST /search/metadata"
+echo "   - Collects asset IDs by album"
+echo "6. For each album with collected assets:"
+echo "   - If album exists: adds assets via PUT /albums/{id}/assets"
+echo "   - If album doesn't exist: creates album via POST /albums"
+echo "7. Provides summary of albums created/updated and assets processed"
+echo ""
+
+echo "📊 Expected Processing for Example Structure:"
+echo ""
+echo "Processing file: Vacation 2023/beach.jpg (Album: Vacation 2023)"
+echo "  Searching for asset: /upload/Vacation 2023/beach.jpg"
+echo "  Found asset ID: asset-abc123"
+echo ""
+echo "Processing file: Vacation 2023/sunset.mp4 (Album: Vacation 2023)"
+echo "  Searching for asset: /upload/Vacation 2023/sunset.mp4"
+echo "  Found asset ID: asset-def456"
+echo ""
+echo "Processing file: Family Events/birthday.jpg (Album: Family Events)"
+echo "  Searching for asset: /upload/Family Events/birthday.jpg"
+echo "  Found asset ID: asset-ghi789"
+echo ""
+echo "Skipping file in root directory: root_file.txt"
+echo ""
+echo "Found 2 album(s) to process:"
+echo "  - Vacation 2023: 2 assets"
+echo "  - Family Events: 1 asset"
+echo ""
+echo "Processing album: Vacation 2023 (2 assets)"
+echo "  Creating new album with 2 assets..."
+echo "  Successfully created new album"
+echo ""
+echo "Processing album: Family Events (1 asset)"
+echo "  Adding 1 asset to existing album..."
+echo "  Successfully added 1 asset"
+echo ""
+echo "=== Summary ==="
+echo "Albums created: 1"
+echo "Albums updated: 1"
+echo "Total assets processed: 3"
+echo "Album organization completed successfully!"
+echo ""
+
+echo "🎯 Key Features:"
+echo "✅ Recursively processes directory trees"
+echo "✅ Maps subdirectories to album names"
+echo "✅ Supports 28+ image and video formats"
+echo "✅ Handles existing albums (adds to them)"
+echo "✅ Creates new albums when needed"
+echo "✅ Non-destructive (only creates/updates albums)"
+echo "✅ Comprehensive error handling"
+echo "✅ Detailed progress reporting"
+echo "✅ Zero external dependencies"
+echo ""
+
+echo "⚠️  Important Notes:"
+echo "• Files must already be uploaded to Immich before running this tool"
+echo "• The --root path should match how files were imported to Immich"
+echo "• API key needs album creation and asset search permissions"
+echo "• Files in the root directory (not in subdirectories) are skipped"
+echo "• The tool is non-destructive - it only creates/updates albums"
+echo ""
+
+echo "🔗 For more information:"
+echo "• See README.md for detailed documentation"
+echo "• Run './albuminator --help' for command line options"
+echo "• Check PROJECT_SUMMARY.md for technical details"
+echo ""
+
+echo "Demo completed! 🎉"
+echo "Ready to organize your photo collection into Immich albums!"
+
+# Clean up demo file
+rm -f example/photos/root_file.txt

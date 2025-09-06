@@ -8,10 +8,17 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"regexp"
+	"path/filepath"
 	"strings"
 	"time"
 )
+
+// User represents user information from the Immich API
+type User struct {
+	ID    string `json:"id"`
+	Email string `json:"email"`
+	Name  string `json:"name"`
+}
 
 // Album represents an album from the Immich API
 type Album struct {
@@ -19,21 +26,34 @@ type Album struct {
 	Name string `json:"albumName"`
 }
 
-// AlbumDetails represents detailed album information including assets
-type AlbumDetails struct {
-	ID     string  `json:"id"`
-	Name   string  `json:"albumName"`
-	Assets []Asset `json:"assets"`
-}
-
-// Asset represents an asset within an album
+// Asset represents an asset search result
 type Asset struct {
-	ID string `json:"id"`
+	ID           string `json:"id"`
+	OriginalPath string `json:"originalPath"`
 }
 
-// MergeAssetsRequest represents the request body for adding assets to an album
-type MergeAssetsRequest struct {
-	IDs []string `json:"ids"`
+// SearchResponse represents the response from metadata search
+type SearchResponse struct {
+	Assets struct {
+		Items []Asset `json:"items"`
+		Count int     `json:"count"`
+	} `json:"assets"`
+}
+
+// SearchRequest represents the request body for metadata search
+type SearchRequest struct {
+	OriginalPath string `json:"originalPath"`
+}
+
+// CreateAlbumRequest represents the request body for creating an album
+type CreateAlbumRequest struct {
+	AlbumName string   `json:"albumName"`
+	AssetIds  []string `json:"assetIds"`
+}
+
+// AddAssetsRequest represents the request body for adding assets to an album
+type AddAssetsRequest struct {
+	Ids []string `json:"ids"`
 }
 
 // ImmichClient handles API communication with Immich
@@ -83,6 +103,27 @@ func (c *ImmichClient) makeRequest(method, endpoint string, body interface{}) (*
 	return resp, nil
 }
 
+// GetUserInfo retrieves the current user's information
+func (c *ImmichClient) GetUserInfo() (*User, error) {
+	resp, err := c.makeRequest("GET", "/users/me", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("failed to get user info (status %d): %s", resp.StatusCode, string(body))
+	}
+
+	var user User
+	if err := json.NewDecoder(resp.Body).Decode(&user); err != nil {
+		return nil, fmt.Errorf("failed to decode user info response: %w", err)
+	}
+
+	return &user, nil
+}
+
 // GetAlbums retrieves all albums from Immich
 func (c *ImmichClient) GetAlbums() ([]Album, error) {
 	resp, err := c.makeRequest("GET", "/albums", nil)
@@ -104,35 +145,63 @@ func (c *ImmichClient) GetAlbums() ([]Album, error) {
 	return albums, nil
 }
 
-// GetAlbumDetails retrieves detailed information about a specific album
-func (c *ImmichClient) GetAlbumDetails(albumID string) (*AlbumDetails, error) {
-	endpoint := fmt.Sprintf("/albums/%s", albumID)
-	resp, err := c.makeRequest("GET", endpoint, nil)
+// SearchAsset searches for an asset by its original path
+func (c *ImmichClient) SearchAsset(originalPath string) (string, error) {
+	request := SearchRequest{
+		OriginalPath: originalPath,
+	}
+
+	resp, err := c.makeRequest("POST", "/search/metadata", request)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("failed to get album details (status %d): %s", resp.StatusCode, string(body))
+		return "", fmt.Errorf("failed to search asset (status %d): %s", resp.StatusCode, string(body))
 	}
 
-	var albumDetails AlbumDetails
-	if err := json.NewDecoder(resp.Body).Decode(&albumDetails); err != nil {
-		return nil, fmt.Errorf("failed to decode album details response: %w", err)
+	var searchResponse SearchResponse
+	if err := json.NewDecoder(resp.Body).Decode(&searchResponse); err != nil {
+		return "", fmt.Errorf("failed to decode search response: %w", err)
 	}
 
-	return &albumDetails, nil
+	if searchResponse.Assets.Count == 0 || len(searchResponse.Assets.Items) == 0 {
+		return "", fmt.Errorf("asset not found: %s", originalPath)
+	}
+
+	return searchResponse.Assets.Items[0].ID, nil
 }
 
-// MergeAssets moves assets from one album to another
-func (c *ImmichClient) MergeAssets(targetAlbumID string, assetIDs []string) error {
-	request := MergeAssetsRequest{
-		IDs: assetIDs,
+// CreateAlbum creates a new album with the specified name and assets
+func (c *ImmichClient) CreateAlbum(name string, assetIDs []string) error {
+	request := CreateAlbumRequest{
+		AlbumName: name,
+		AssetIds:  assetIDs,
 	}
 
-	endpoint := fmt.Sprintf("/albums/%s/assets", targetAlbumID)
+	resp, err := c.makeRequest("POST", "/albums", request)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("failed to create album (status %d): %s", resp.StatusCode, string(body))
+	}
+
+	return nil
+}
+
+// AddAssetsToAlbum adds assets to an existing album
+func (c *ImmichClient) AddAssetsToAlbum(albumID string, assetIDs []string) error {
+	request := AddAssetsRequest{
+		Ids: assetIDs,
+	}
+
+	endpoint := fmt.Sprintf("/albums/%s/assets", albumID)
 	resp, err := c.makeRequest("PUT", endpoint, request)
 	if err != nil {
 		return err
@@ -141,197 +210,209 @@ func (c *ImmichClient) MergeAssets(targetAlbumID string, assetIDs []string) erro
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("failed to merge assets (status %d): %s", resp.StatusCode, string(body))
+		return fmt.Errorf("failed to add assets to album (status %d): %s", resp.StatusCode, string(body))
 	}
 
 	return nil
 }
 
-// DeleteAlbum deletes an album
-func (c *ImmichClient) DeleteAlbum(albumID string) error {
-	endpoint := fmt.Sprintf("/albums/%s", albumID)
-	resp, err := c.makeRequest("DELETE", endpoint, nil)
+// isImageOrVideo checks if a file is a supported photo or video format
+func isImageOrVideo(filename string) bool {
+	ext := strings.ToLower(filepath.Ext(filename))
+	supportedFormats := []string{
+		// Image formats
+		".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tiff", ".tif", ".webp",
+		".heic", ".heif", ".raw", ".cr2", ".nef", ".arw", ".dng", ".orf",
+		// Video formats
+		".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v", ".3gp", ".flv",
+		".wmv", ".mpg", ".mpeg", ".m2v", ".m4a",
+	}
+
+	for _, format := range supportedFormats {
+		if ext == format {
+			return true
+		}
+	}
+	return false
+}
+
+// processDirectory recursively processes a directory and organizes files by album
+func processDirectory(dirPath, rootPath string, albumAssets map[string][]string, client *ImmichClient) error {
+	entries, err := os.ReadDir(dirPath)
 	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("failed to delete album (status %d): %s", resp.StatusCode, string(body))
+		return fmt.Errorf("failed to read directory %s: %w", dirPath, err)
 	}
 
-	return nil
-}
+	for _, entry := range entries {
+		fullPath := filepath.Join(dirPath, entry.Name())
 
-// AlbumPair represents a pair of albums to be merged
-type AlbumPair struct {
-	NumberedAlbum Album
-	BaseAlbum     Album
-}
-
-// findAlbumPairs identifies albums that should be merged
-func findAlbumPairs(albums []Album) []AlbumPair {
-	var pairs []AlbumPair
-	albumMap := make(map[string]Album)
-
-	// Create a map for quick lookups
-	for _, album := range albums {
-		albumMap[album.Name] = album
-	}
-
-	// Primary pattern: album names ending with space + number (e.g., "Vacation 1")
-	spaceNumberRegex := regexp.MustCompile(`^(.+)\s+(\d+)$`)
-
-	// Secondary pattern: album names ending with additional digits (e.g., "Beach 20211" from "Beach 2021")
-	digitExtensionRegex := regexp.MustCompile(`^(.+)(\d)$`)
-
-	// Tertiary pattern: album names ending with digits without spaces (e.g., "Best Friends3" from "Best Friends")
-	// Requires at least 3 characters in base name and base must not end with single letter + digit pattern
-	noSpaceNumberRegex := regexp.MustCompile(`^(.{3,}[^\d\s])(\d+)$`)
-
-	for _, album := range albums {
-		// First, try the space-based pattern (highest confidence)
-		matches := spaceNumberRegex.FindStringSubmatch(album.Name)
-		if len(matches) == 3 {
-			baseName := matches[1]
-			if baseAlbum, exists := albumMap[baseName]; exists {
-				pairs = append(pairs, AlbumPair{
-					NumberedAlbum: album,
-					BaseAlbum:     baseAlbum,
-				})
+		if entry.IsDir() {
+			// Recursively process subdirectories
+			if err := processDirectory(fullPath, rootPath, albumAssets, client); err != nil {
+				fmt.Printf("Warning: failed to process directory %s: %v\n", fullPath, err)
 				continue
 			}
-		}
-
-		// Second, try digit extension pattern (e.g., "At the Beach 20211" -> "At the Beach 2021")
-		matches = digitExtensionRegex.FindStringSubmatch(album.Name)
-		if len(matches) == 3 {
-			// Try removing the last digit to find a base album
-			possibleBaseName := matches[1]
-			if baseAlbum, exists := albumMap[possibleBaseName]; exists {
-				// Additional validation: ensure the base name ends with digits
-				// to avoid false positives like "Album A1" -> "Album A"
-				if regexp.MustCompile(`\d$`).MatchString(possibleBaseName) {
-					pairs = append(pairs, AlbumPair{
-						NumberedAlbum: album,
-						BaseAlbum:     baseAlbum,
-					})
-					continue
-				}
+		} else if isImageOrVideo(entry.Name()) {
+			// Get the album name (immediate parent directory)
+			relPath, err := filepath.Rel(rootPath, dirPath)
+			if err != nil {
+				fmt.Printf("Warning: failed to get relative path for %s: %v\n", dirPath, err)
+				continue
 			}
-		}
 
-		// Third, try no-space number pattern (e.g., "Best Friends3" -> "Best Friends")
-		matches = noSpaceNumberRegex.FindStringSubmatch(album.Name)
-		if len(matches) == 3 {
-			baseName := matches[1]
-			if baseAlbum, exists := albumMap[baseName]; exists {
-				// Additional validation: avoid single letter bases like "Album A1" -> "Album A"
-				if len(baseName) >= 3 && !regexp.MustCompile(`\s[A-Za-z]$`).MatchString(baseName) {
-					pairs = append(pairs, AlbumPair{
-						NumberedAlbum: album,
-						BaseAlbum:     baseAlbum,
-					})
-				}
+			// Skip files in the root directory (no album)
+			if relPath == "." {
+				fmt.Printf("Skipping file in root directory: %s\n", entry.Name())
+				continue
 			}
+
+			// Use the top-level subdirectory as the album name
+			albumName := strings.Split(relPath, string(filepath.Separator))[0]
+
+			// Construct the original path for Immich search
+			relFilePath, err := filepath.Rel(rootPath, fullPath)
+			if err != nil {
+				fmt.Printf("Warning: failed to get relative file path for %s: %v\n", fullPath, err)
+				continue
+			}
+
+			originalPath := filepath.Join(rootPath, relFilePath)
+			// Convert to forward slashes for consistency
+			originalPath = strings.ReplaceAll(originalPath, "\\", "/")
+
+			fmt.Printf("Processing file: %s (Album: %s)\n", relFilePath, albumName)
+
+			// Search for the asset in Immich
+			assetID, err := client.SearchAsset(originalPath)
+			if err != nil {
+				fmt.Printf("Warning: failed to find asset %s: %v\n", originalPath, err)
+				continue
+			}
+
+			// Add the asset ID to the album's collection
+			if albumAssets[albumName] == nil {
+				albumAssets[albumName] = make([]string, 0)
+			}
+			albumAssets[albumName] = append(albumAssets[albumName], assetID)
+
+			fmt.Printf("  Found asset ID: %s\n", assetID)
 		}
 	}
 
-	return pairs
+	return nil
 }
 
 func main() {
-	var apiURL, apiKey string
+	var dirPath, rootPath, apiURL, apiKey string
 
+	flag.StringVar(&dirPath, "dir", "", "Directory path to process (required)")
+	flag.StringVar(&rootPath, "root", "", "Root path to prepend to file paths for Immich API (required)")
 	flag.StringVar(&apiURL, "api-url", "", "Immich API URL (required)")
 	flag.StringVar(&apiKey, "api-key", "", "Immich API key (required)")
 	flag.Parse()
 
-	if apiURL == "" || apiKey == "" {
-		fmt.Fprintf(os.Stderr, "Error: Both --api-url and --api-key are required\n")
-		fmt.Fprintf(os.Stderr, "Usage: %s --api-url=<url> --api-key=<key>\n", os.Args[0])
+	if dirPath == "" || rootPath == "" || apiURL == "" || apiKey == "" {
+		fmt.Fprintf(os.Stderr, "Error: All flags are required\n")
+		fmt.Fprintf(os.Stderr, "Usage: %s --dir=<directory> --root=<root-path> --api-url=<url> --api-key=<key>\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "\nExample:\n")
+		fmt.Fprintf(os.Stderr, "  %s --dir=/home/user/photos --root=/upload --api-url=https://immich.example.com/api --api-key=your-key\n", os.Args[0])
+		os.Exit(1)
+	}
+
+	// Validate directory exists
+	if _, err := os.Stat(dirPath); os.IsNotExist(err) {
+		fmt.Fprintf(os.Stderr, "Error: Directory does not exist: %s\n", dirPath)
 		os.Exit(1)
 	}
 
 	client := NewImmichClient(apiURL, apiKey)
 
-	fmt.Println("Retrieving albums from Immich...")
+	// Get user info
+	fmt.Println("Getting user information...")
+	user, err := client.GetUserInfo()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error getting user info: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("Authenticated as: %s (%s)\n", user.Name, user.Email)
+
+	// Get existing albums
+	fmt.Println("Retrieving existing albums...")
 	albums, err := client.GetAlbums()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error retrieving albums: %v\n", err)
 		os.Exit(1)
 	}
 
-	fmt.Printf("Found %d albums\n", len(albums))
+	// Create a map for quick album lookup
+	albumMap := make(map[string]string) // name -> ID
+	for _, album := range albums {
+		albumMap[album.Name] = album.ID
+	}
+	fmt.Printf("Found %d existing albums\n", len(albums))
 
-	pairs := findAlbumPairs(albums)
-	if len(pairs) == 0 {
-		fmt.Println("No album pairs found that need merging")
+	// Process directory and collect assets by album
+	fmt.Printf("Processing directory: %s\n", dirPath)
+	albumAssets := make(map[string][]string) // album name -> asset IDs
+
+	if err := processDirectory(dirPath, dirPath, albumAssets, client); err != nil {
+		fmt.Fprintf(os.Stderr, "Error processing directory: %v\n", err)
+		os.Exit(1)
+	}
+
+	if len(albumAssets) == 0 {
+		fmt.Println("No albums or assets found to process")
 		return
 	}
 
-	fmt.Printf("Found %d album pair(s) to merge:\n", len(pairs))
-	for _, pair := range pairs {
-		fmt.Printf("  - '%s' -> '%s'\n", pair.NumberedAlbum.Name, pair.BaseAlbum.Name)
+	fmt.Printf("\nFound %d album(s) to process:\n", len(albumAssets))
+	for albumName, assetIDs := range albumAssets {
+		fmt.Printf("  - %s: %d assets\n", albumName, len(assetIDs))
 	}
 
-	successCount := 0
-	for i, pair := range pairs {
-		fmt.Printf("\n[%d/%d] Processing pair: '%s' -> '%s'\n",
-			i+1, len(pairs), pair.NumberedAlbum.Name, pair.BaseAlbum.Name)
+	// Process each album
+	var createdCount, updatedCount, totalAssets int
+	for albumName, assetIDs := range albumAssets {
+		fmt.Printf("\nProcessing album: %s (%d assets)\n", albumName, len(assetIDs))
 
-		// Get assets from the numbered album
-		fmt.Printf("Retrieving assets from '%s'...\n", pair.NumberedAlbum.Name)
-		albumDetails, err := client.GetAlbumDetails(pair.NumberedAlbum.ID)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error retrieving album details for '%s': %v\n",
-				pair.NumberedAlbum.Name, err)
+		if len(assetIDs) == 0 {
+			fmt.Printf("  Skipping album %s (no assets found)\n", albumName)
 			continue
 		}
 
-		if len(albumDetails.Assets) == 0 {
-			fmt.Printf("No assets found in '%s', skipping merge but will still delete the album\n",
-				pair.NumberedAlbum.Name)
-		} else {
-			// Extract asset IDs
-			assetIDs := make([]string, len(albumDetails.Assets))
-			for j, asset := range albumDetails.Assets {
-				assetIDs[j] = asset.ID
-			}
-
-			fmt.Printf("Moving %d asset(s) from '%s' to '%s'...\n",
-				len(assetIDs), pair.NumberedAlbum.Name, pair.BaseAlbum.Name)
-
-			// Merge assets
-			if err := client.MergeAssets(pair.BaseAlbum.ID, assetIDs); err != nil {
-				fmt.Fprintf(os.Stderr, "Error merging assets: %v\n", err)
+		if albumID, exists := albumMap[albumName]; exists {
+			// Album exists, add assets to it
+			fmt.Printf("  Adding %d assets to existing album...\n", len(assetIDs))
+			if err := client.AddAssetsToAlbum(albumID, assetIDs); err != nil {
+				fmt.Printf("  Error adding assets to album %s: %v\n", albumName, err)
 				continue
 			}
-
-			fmt.Printf("Successfully moved %d asset(s)\n", len(assetIDs))
+			fmt.Printf("  Successfully added %d assets to existing album\n", len(assetIDs))
+			updatedCount++
+		} else {
+			// Album doesn't exist, create it
+			fmt.Printf("  Creating new album with %d assets...\n", len(assetIDs))
+			if err := client.CreateAlbum(albumName, assetIDs); err != nil {
+				fmt.Printf("  Error creating album %s: %v\n", albumName, err)
+				continue
+			}
+			fmt.Printf("  Successfully created new album with %d assets\n", len(assetIDs))
+			createdCount++
 		}
 
-		// Delete the numbered album
-		fmt.Printf("Deleting album '%s'...\n", pair.NumberedAlbum.Name)
-		if err := client.DeleteAlbum(pair.NumberedAlbum.ID); err != nil {
-			fmt.Fprintf(os.Stderr, "Error deleting album '%s': %v\n",
-				pair.NumberedAlbum.Name, err)
-			continue
-		}
-
-		fmt.Printf("Successfully deleted album '%s'\n", pair.NumberedAlbum.Name)
-		successCount++
+		totalAssets += len(assetIDs)
 	}
 
+	// Summary
 	fmt.Printf("\n=== Summary ===\n")
-	fmt.Printf("Successfully processed %d out of %d album pair(s)\n", successCount, len(pairs))
+	fmt.Printf("Albums created: %d\n", createdCount)
+	fmt.Printf("Albums updated: %d\n", updatedCount)
+	fmt.Printf("Total assets processed: %d\n", totalAssets)
 
-	if successCount == len(pairs) {
-		fmt.Println("All album pairs were successfully merged and deleted!")
+	if createdCount+updatedCount > 0 {
+		fmt.Println("Album organization completed successfully!")
 	} else {
-		failureCount := len(pairs) - successCount
-		fmt.Printf("%d album pair(s) failed to process completely\n", failureCount)
+		fmt.Println("No albums were created or updated")
 		os.Exit(1)
 	}
 }

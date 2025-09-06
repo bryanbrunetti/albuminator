@@ -2,7 +2,7 @@
 
 # Script to run albuminator with environment variables
 # Usage: ./run.sh
-# or: API_URL=https://immich.example.com/api API_KEY=your-key ./run.sh
+# or: DIR_PATH=/path/to/photos ROOT_PATH=/upload API_URL=https://immich.example.com/api API_KEY=your-key ./run.sh
 
 set -e
 
@@ -12,16 +12,26 @@ if [ -f .env ]; then
     export $(cat .env | grep -v '^#' | xargs)
 fi
 
-# Use environment variables or fall back to command line arguments
-API_URL=${API_URL:-$1}
-API_KEY=${API_KEY:-$2}
+# Use environment variables or fall back to defaults
+DIR_PATH=${DIR_PATH:-""}
+ROOT_PATH=${ROOT_PATH:-""}
+API_URL=${API_URL:-""}
+API_KEY=${API_KEY:-""}
 
 # Check if required variables are set
-if [ -z "$API_URL" ] || [ -z "$API_KEY" ]; then
-    echo "Error: API_URL and API_KEY must be provided"
+if [ -z "$DIR_PATH" ] || [ -z "$ROOT_PATH" ] || [ -z "$API_URL" ] || [ -z "$API_KEY" ]; then
+    echo "Error: All required parameters must be provided"
+    echo ""
+    echo "Required parameters:"
+    echo "  DIR_PATH   - Local directory path to process"
+    echo "  ROOT_PATH  - Root path to prepend for Immich API searches"
+    echo "  API_URL    - Immich API URL"
+    echo "  API_KEY    - Immich API key"
     echo ""
     echo "Usage options:"
     echo "  1. Set environment variables:"
+    echo "     export DIR_PATH=/home/user/photos"
+    echo "     export ROOT_PATH=/upload"
     echo "     export API_URL=https://immich.example.com/api"
     echo "     export API_KEY=your-api-key"
     echo "     ./run.sh"
@@ -29,11 +39,17 @@ if [ -z "$API_URL" ] || [ -z "$API_KEY" ]; then
     echo "  2. Use .env file (copy .env.example to .env and edit)"
     echo "     ./run.sh"
     echo ""
-    echo "  3. Pass as arguments:"
-    echo "     ./run.sh https://immich.example.com/api your-api-key"
+    echo "  3. One-liner with environment variables:"
+    echo "     DIR_PATH=/home/user/photos ROOT_PATH=/upload API_URL=https://immich.example.com/api API_KEY=your-key ./run.sh"
     echo ""
-    echo "  4. One-liner with environment variables:"
-    echo "     API_URL=https://immich.example.com/api API_KEY=your-key ./run.sh"
+    echo "Example:"
+    echo "  DIR_PATH=/mnt/photos ROOT_PATH=/usr/src/app/upload API_URL=https://immich.example.com/api API_KEY=abc123 ./run.sh"
+    exit 1
+fi
+
+# Validate that directory exists
+if [ ! -d "$DIR_PATH" ]; then
+    echo "Error: Directory does not exist: $DIR_PATH"
     exit 1
 fi
 
@@ -45,8 +61,10 @@ fi
 
 # Run the application
 echo "Running albuminator..."
+echo "Directory Path: $DIR_PATH"
+echo "Root Path: $ROOT_PATH"
 echo "API URL: $API_URL"
 echo "API Key: ${API_KEY:0:8}... (truncated for security)"
 echo ""
 
-./albuminator --api-url="$API_URL" --api-key="$API_KEY"
+./albuminator --dir="$DIR_PATH" --root="$ROOT_PATH" --api-url="$API_URL" --api-key="$API_KEY"

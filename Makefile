@@ -20,14 +20,14 @@ clean:
 	rm -f albuminator-*
 	go clean
 
-# Run the application (requires API_URL and API_KEY environment variables)
+# Run the application (requires DIR_PATH, ROOT_PATH, API_URL and API_KEY environment variables)
 run:
-	@if [ -z "$(API_URL)" ] || [ -z "$(API_KEY)" ]; then \
-		echo "Error: API_URL and API_KEY environment variables must be set"; \
-		echo "Usage: make run API_URL=https://immich.example.com/api API_KEY=your-api-key"; \
+	@if [ -z "$(DIR_PATH)" ] || [ -z "$(ROOT_PATH)" ] || [ -z "$(API_URL)" ] || [ -z "$(API_KEY)" ]; then \
+		echo "Error: DIR_PATH, ROOT_PATH, API_URL and API_KEY environment variables must be set"; \
+		echo "Usage: make run DIR_PATH=/path/to/photos ROOT_PATH=/upload API_URL=https://immich.example.com/api API_KEY=your-api-key"; \
 		exit 1; \
 	fi
-	go run . --api-url="$(API_URL)" --api-key="$(API_KEY)"
+	go run . --dir="$(DIR_PATH)" --root="$(ROOT_PATH)" --api-url="$(API_URL)" --api-key="$(API_KEY)"
 
 # Run tests
 test:
@@ -56,7 +56,7 @@ help:
 	@echo "  build      - Build the application"
 	@echo "  build-all  - Build for multiple platforms"
 	@echo "  clean      - Remove build artifacts"
-	@echo "  run        - Run the application (requires API_URL and API_KEY)"
+	@echo "  run        - Run the application (requires DIR_PATH, ROOT_PATH, API_URL and API_KEY)"
 	@echo "  test       - Run tests"
 	@echo "  fmt        - Format code"
 	@echo "  lint       - Run linter"
@@ -66,4 +66,4 @@ help:
 	@echo ""
 	@echo "Examples:"
 	@echo "  make build"
-	@echo "  make run API_URL=https://immich.example.com/api API_KEY=your-key"
+	@echo "  make run DIR_PATH=/home/user/photos ROOT_PATH=/upload API_URL=https://immich.example.com/api API_KEY=your-key"
